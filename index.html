@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>SIPADA - Bappeda Kepri</title>
+  <title>Sipada - Bappeda Kepri</title>
   <link rel="icon" href="https://i.ibb.co.com/jPwNr4Q6/Bappeda-logo-ed-Copy1.png" />
   <style>
     html, body {
@@ -31,9 +31,9 @@
 </head>
 <body>
   <div class="iframe-container">
+    <!-- src diisi oleh script router di bawah (membawa ?route=/slug dari hash) -->
     <iframe
       id="app"
-      src="https://script.google.com/macros/s/AKfycbzen5DXC8T0Vn82aYBInHi-ke7Qj_63Q4r49ZMU3pl-A3HeD2jZCMFqOP3tvYwnp1VEKA/exec"
       scrolling="yes"
       allowfullscreen="true"
       webkitallowfullscreen="true"
@@ -41,5 +41,95 @@
       allow="fullscreen; camera; microphone; display-capture; geolocation;">
     </iframe>
   </div>
+
+  <script>
+  (function () {
+    // ====== KONFIGURASI ======
+    var GAS_URL = "https://script.google.com/macros/s/AKfycbzen5DXC8T0Vn82aYBInHi-ke7Qj_63Q4r49ZMU3pl-A3HeD2jZCMFqOP3tvYwnp1VEKA/exec";
+
+    // 'replace' = hash di address bar ikut berpindah menu TANPA menambah riwayat
+    //             (tombol Back langsung keluar dari aplikasi).
+    // 'push'    = tiap pindah menu jadi 1 riwayat. Back/Forward jalan, tapi jika pesan
+    //             tidak sampai ke dalam GAS, iframe di-reload dan user harus login ulang.
+    var HISTORY_MODE = "replace";
+
+    // Harus sama dengan daftar slug di router IndexGAS
+    var ROUTES = [
+      "dashboard", "datapegawai", "penerimatunjangan", "monitorgajiberkala",
+      "monitorpangkat", "slks", "bup", "status", "cetakspmt",
+      "infografis", "laporan", "log", "pengaturan"
+    ];
+
+    // ====== LOGIKA ======
+    var frame = document.getElementById("app");
+    var ackReceived = false;
+    var ackTimer = null;
+
+    function slugFromHash() {
+      var s = (location.hash || "").replace(/^#\/?/, "").split(/[\/?]/)[0].toLowerCase();
+      return ROUTES.indexOf(s) > -1 ? s : "";
+    }
+
+    function buildSrc(slug) {
+      return slug ? GAS_URL + "?route=" + encodeURIComponent("/" + slug) : GAS_URL;
+    }
+
+    function isGasOrigin(origin) {
+      return /^https:\/\/([a-z0-9-]+\.)*(googleusercontent\.com|script\.google\.com)$/i.test(origin);
+    }
+
+    // Slug yang sedang tampil di address bar
+    var current = slugFromHash();
+    frame.src = buildSrc(current);
+
+    // Ubah hash di address bar tanpa memicu hashchange
+    function setHash(slug) {
+      if (slug === current) return;
+      current = slug;
+      var url = location.pathname + location.search + (slug ? "#/" + slug : "");
+      if (HISTORY_MODE === "push" && slug) {
+        history.pushState(null, "", url);
+      } else {
+        history.replaceState(null, "", url);
+      }
+    }
+
+    // Pesan dari dalam GAS
+    window.addEventListener("message", function (ev) {
+      if (!isGasOrigin(ev.origin)) return;
+      var d = ev.data;
+      if (!d || typeof d !== "object") return;
+
+      if (d.type === "sipada-route") {
+        var slug = String(d.route || "").replace(/^\//, "").toLowerCase();
+        if (slug === "" || ROUTES.indexOf(slug) > -1) setHash(slug);
+      } else if (d.type === "sipada-ack") {
+        ackReceived = true;
+      }
+    });
+
+    // Hash berubah dari luar (Back/Forward atau URL diedit manual)
+    function onExternalNavigate() {
+      var slug = slugFromHash();
+      if (slug === current) return;
+      current = slug;
+
+      // Coba kirim langsung ke dalam GAS (tanpa reload)
+      ackReceived = false;
+      clearTimeout(ackTimer);
+      try {
+        frame.contentWindow.postMessage({ type: "sipada-goto", route: slug ? "/" + slug : "" }, "*");
+      } catch (e) {}
+
+      // Cadangan: jika tidak ada balasan, reload iframe dengan route baru (login ulang)
+      ackTimer = setTimeout(function () {
+        if (!ackReceived) frame.src = buildSrc(slug);
+      }, 600);
+    }
+
+    window.addEventListener("hashchange", onExternalNavigate);
+    window.addEventListener("popstate", onExternalNavigate);
+  })();
+  </script>
 </body>
 </html>
