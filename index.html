@@ -47,11 +47,10 @@
     // ====== KONFIGURASI ======
     var GAS_URL = "https://script.google.com/macros/s/AKfycbzen5DXC8T0Vn82aYBInHi-ke7Qj_63Q4r49ZMU3pl-A3HeD2jZCMFqOP3tvYwnp1VEKA/exec";
 
-    // 'replace' = hash di address bar ikut berpindah menu TANPA menambah riwayat
-    //             (tombol Back langsung keluar dari aplikasi).
-    // 'push'    = tiap pindah menu jadi 1 riwayat. Back/Forward jalan, tapi jika pesan
-    //             tidak sampai ke dalam GAS, iframe di-reload dan user harus login ulang.
-    var HISTORY_MODE = "replace";
+    // 'push'    = tiap pindah menu jadi 1 riwayat, jadi tombol Back/Forward browser
+    //             berpindah antar menu (menu pertama setelah login tidak dobel riwayat).
+    // 'replace' = hash ikut berubah tanpa menambah riwayat (Back langsung keluar aplikasi).
+    var HISTORY_MODE = "push";
 
     // Harus sama dengan daftar slug di router IndexGAS
     var ROUTES = [
@@ -62,6 +61,7 @@
 
     // ====== LOGIKA ======
     var frame = document.getElementById("app");
+    var gasWin = null;        // window aplikasi GAS (iframe dalam), diketahui dari pesan yang masuk
     var ackReceived = false;
     var ackTimer = null;
 
@@ -85,13 +85,34 @@
     // Ubah hash di address bar tanpa memicu hashchange
     function setHash(slug) {
       if (slug === current) return;
+      var prev = current;
       current = slug;
       var url = location.pathname + location.search + (slug ? "#/" + slug : "");
-      if (HISTORY_MODE === "push" && slug) {
-        history.pushState(null, "", url);
+      // Push hanya jika sudah ada menu sebelumnya. Menu pertama setelah login dan
+      // logout memakai replace, supaya tidak ada riwayat "kosong" yang membuat Back
+      // jatuh ke halaman login.
+      if (HISTORY_MODE === "push" && slug && prev) {
+        history.pushState({ r: slug }, "", url);
       } else {
-        history.replaceState(null, "", url);
+        history.replaceState({ r: slug }, "", url);
       }
+    }
+
+    // Kirim pesan ke aplikasi GAS.
+    // Aplikasi GAS berjalan di iframe BERLAPIS (script.google.com > googleusercontent.com),
+    // jadi pesan harus sampai ke iframe dalam, bukan hanya ke iframe luar.
+    function sendToGas(msg) {
+      try { if (gasWin) gasWin.postMessage(msg, "*"); } catch (e) {}
+      try { var inner = frame.contentWindow.frames[0]; if (inner) inner.postMessage(msg, "*"); } catch (e) {}
+      try { frame.contentWindow.postMessage(msg, "*"); } catch (e) {}
+    }
+
+    // Reload iframe tanpa menambah riwayat browser
+    function reloadFrame(slug) {
+      gasWin = null;
+      var url = buildSrc(slug);
+      try { frame.contentWindow.location.replace(url); }
+      catch (e) { frame.src = url; }
     }
 
     // Pesan dari dalam GAS
@@ -101,9 +122,13 @@
       if (!d || typeof d !== "object") return;
 
       if (d.type === "sipada-route") {
+        gasWin = ev.source;
         var slug = String(d.route || "").replace(/^\//, "").toLowerCase();
         if (slug === "" || ROUTES.indexOf(slug) > -1) setHash(slug);
+      } else if (d.type === "sipada-hello") {
+        gasWin = ev.source;
       } else if (d.type === "sipada-ack") {
+        gasWin = ev.source;
         ackReceived = true;
       }
     });
@@ -114,17 +139,18 @@
       if (slug === current) return;
       current = slug;
 
+      // Hash kosong: jangan sentuh iframe (agar sesi login tidak hilang)
+      if (!slug) return;
+
       // Coba kirim langsung ke dalam GAS (tanpa reload)
       ackReceived = false;
       clearTimeout(ackTimer);
-      try {
-        frame.contentWindow.postMessage({ type: "sipada-goto", route: slug ? "/" + slug : "" }, "*");
-      } catch (e) {}
+      sendToGas({ type: "sipada-goto", route: "/" + slug });
 
       // Cadangan: jika tidak ada balasan, reload iframe dengan route baru (login ulang)
       ackTimer = setTimeout(function () {
-        if (!ackReceived) frame.src = buildSrc(slug);
-      }, 600);
+        if (!ackReceived) reloadFrame(slug);
+      }, 1200);
     }
 
     window.addEventListener("hashchange", onExternalNavigate);
