@@ -127,6 +127,10 @@
         if (slug === "" || ROUTES.indexOf(slug) > -1) setHash(slug);
       } else if (d.type === "sipada-hello") {
         gasWin = ev.source;
+        // Beri tahu aplikasi alamat halaman ini (untuk link menu "Buka di tab baru")
+        try {
+          ev.source.postMessage({ type: "sipada-parent", url: location.origin + location.pathname + location.search }, "*");
+        } catch (e) {}
       } else if (d.type === "sipada-ack") {
         gasWin = ev.source;
         ackReceived = true;
